@@ -954,65 +954,71 @@ async function loadLivePicks() {
 
 
     /*
-        STEP 7:
-        Weekly data.
-    */
 
-    const weeklyData = {};
+/* -------------------------------------------------------
+   STEP 7:
+   Weekly data — score only displayed picks
+------------------------------------------------------- */
 
-    players.forEach(player => {
+const weeklyData = {};
 
-        weeklyData[player] = {
-            picks: {},
-            points: 0,
-            wins: 0
+players.forEach(player => {
+    weeklyData[player] = {
+        picks: {},
+        points: 0,
+        wins: 0
+    };
+});
+
+/*
+   First build the picks exactly as the
+   Player Picks grid displays them.
+   Duplicate confidence records are overwritten.
+*/
+
+allPicks
+    .filter(pick => Number(pick.week) === selectedWeek)
+    .forEach(pick => {
+        const player = pick["player-name"];
+        const confidence = Number(pick.confidence);
+
+        if (!weeklyData[player]) {
+            weeklyData[player] = {
+                picks: {},
+                points: 0,
+                wins: 0
+            };
+        }
+
+        weeklyData[player].picks[confidence] = {
+            team: pick["team-picked"],
+            gameId: pick.game_id
         };
     });
 
+/*
+   Now score only the picks that remain
+   in the displayed confidence slots.
+*/
 
-    /*
-        Only selected-week picks
-        count toward weekly points.
-    */
+players.forEach(player => {
 
-    allPicks
+    Object.entries(weeklyData[player].picks)
+        .forEach(([confidence, pick]) => {
 
-        .filter(
-            pick =>
-                Number(pick.week) === selectedWeek
-        )
-
-        .forEach(pick => {
-
-            const player = pick["player-name"];
-
-            const confidence =
-                Number(pick.confidence);
-
-            weeklyData[player].picks[confidence] = {
-
-                team: pick["team-picked"],
-
-                gameId: pick.game_id
-            };
-
-            const result = results[pick.game_id];
+            const result = results[pick.gameId];
 
             if (result && result.completed) {
 
-                if (
-                    pickCovered(
-                        result.game,
-                        pick["team-picked"]
-                    )
-                ) {
+                if (pickCovered(result.game, pick.team)) {
 
-                    weeklyData[player].points += confidence;
-
+                    weeklyData[player].points += Number(confidence);
                     weeklyData[player].wins++;
                 }
             }
         });
+});
+
 
 
     /*
