@@ -152,12 +152,6 @@ th {
     color: #6b7280;
 }
 
-.spread-info {
-    font-size: 12px;
-    color: #374151;
-    margin-top: 3px;
-}
-
 .game-results {
     width: 100%;
     border-collapse: collapse;
@@ -226,15 +220,9 @@ th {
 
 <main>
 
-<!-- WEEK SELECTOR -->
-
 <div class="card">
-
     <div class="controls">
-
-        <label for="weekSelect">
-            <strong>Week:</strong>
-        </label>
+        <label for="weekSelect"><strong>Week:</strong></label>
 
         <select id="weekSelect">
             <option value="1">Week 1</option>
@@ -258,7 +246,6 @@ th {
         </select>
 
         <button onclick="loadLivePicks()">Refresh</button>
-
     </div>
 
     <p id="status">Loading...</p>
@@ -267,110 +254,62 @@ th {
         Weekly confidence points reset each week.
         Season wins accumulate throughout the season.
     </p>
-
 </div>
 
-
-<!-- 1. PLAYER PICKS -->
-
 <div class="card">
-
     <h2>Player Picks</h2>
-
     <div class="player-picks-wrapper">
-        <div id="liveTable">
-            Loading picks...
-        </div>
+        <div id="liveTable">Loading picks...</div>
     </div>
-
 </div>
 
-
-<!-- 2. CURRENT WEEK STANDINGS -->
-
 <div class="card">
-
-    <h2 id="weeklyStandingsTitle">
-        🏆 Current Week Standings
-    </h2>
-
-    <div id="weeklyStandings">
-        Loading standings...
-    </div>
-
+    <h2 id="weeklyStandingsTitle">🏆 Current Week Standings</h2>
+    <div id="weeklyStandings">Loading standings...</div>
 </div>
 
-
-<!-- 3. GAME RESULTS -->
-
 <div class="card">
-
     <h2>🏈 Game Results</h2>
-
-    <div id="gameResults">
-        Loading game results...
-    </div>
-
+    <div id="gameResults">Loading game results...</div>
 </div>
 
-
-<!-- 4. SEASON STANDINGS -->
-
 <div class="card">
-
     <h2>🏆 Season Standings</h2>
-
-    <div id="seasonStandings">
-        Loading season standings...
-    </div>
-
+    <div id="seasonStandings">Loading season standings...</div>
 </div>
 
 </main>
 
-
 <script>
+const SUPABASE_URL = "https://bgkcnsnydchfghyhwurw.supabase.co";
+const SUPABASE_KEY = "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZLz";
 
-const SUPABASE_URL =
-    "https://bgkcnsnydchfghyhwurw.supabase.co";
-
-const SUPABASE_KEY =
-    "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZLz";
-
-const supabaseClient =
-    supabase.createClient(
-        SUPABASE_URL,
-        SUPABASE_KEY
-    );
-
+const supabaseClient = supabase.createClient(
+    SUPABASE_URL,
+    SUPABASE_KEY
+);
 
 /* -------------------------------------------------------
-   SPREAD FUNCTIONS
+   SHARED HELPERS AND SCORING
 ------------------------------------------------------- */
 
-function parseSpreadForTeam(spreadText, team) {
+function normalizeTeam(team) {
+    return team
+        ? String(team).trim().toLowerCase().replace(/\s+/g," ")
+        : "";
+}
 
-    if (!spreadText) {
-        return null;
-    }
+function parseSpreadForTeam(spreadText,team) {
+    if (!spreadText || !team) return null;
 
-    const parts = spreadText.split("/");
+    for (const part of String(spreadText).split("/")) {
+        const match = part.trim().match(/([+-]\d+(?:\.\d+)?)\s*$/);
+        if (!match) continue;
 
-    for (const part of parts) {
+        const spread = Number(match[1]);
+        const teamName = part.replace(/([+-]\d+(?:\.\d+)?)\s*$/,"").trim();
 
-        const text = part.trim();
-
-        const match =
-            text.match(/^(.*?)\s+([+-]?\d+(?:\.\d+)?)$/);
-
-        if (!match) {
-            continue;
-        }
-
-        const teamName = match[1].trim();
-        const spread = Number(match[2]);
-
-        if (teamName === team) {
+        if (normalizeTeam(teamName) === normalizeTeam(team)) {
             return spread;
         }
     }
@@ -378,208 +317,200 @@ function parseSpreadForTeam(spreadText, team) {
     return null;
 }
 
+function isGameCompleted(game) {
+    if (!game) return false;
 
-function getFavoriteForGame(game) {
+    const home = game.home_score;
+    const away = game.away_score;
 
-    const team1Spread =
-        parseSpreadForTeam(game.spread, game.team1);
+    if (home === null || home === undefined || String(home).trim() === "") return false;
+    if (away === null || away === undefined || String(away).trim() === "") return false;
 
-    const team2Spread =
-        parseSpreadForTeam(game.spread, game.team2);
+    return Number.isFinite(Number(home)) && Number.isFinite(Number(away));
+}
 
-    if (
-        team1Spread !== null &&
-        team1Spread < 0
-    ) {
-        return {
-            team: game.team1,
-            spread: team1Spread
-        };
+/*
+   Exact same scoring calculation as leaderboard.html.
+
+   The home_team field tells us which team receives
+   home_score. The other team receives away_score.
+
+   Exact ATS tie: favorite only.
+*/
+
+function pickCovered(game,pickedTeam) {
+    if (!game || !isGameCompleted(game)) return false;
+
+    const spread = parseSpreadForTeam(game.spread,pickedTeam);
+
+    if (spread === null) {
+        console.warn("Could not determine spread:",pickedTeam,game.spread);
+        return false;
     }
 
-    if (
-        team2Spread !== null &&
-        team2Spread < 0
-    ) {
-        return {
-            team: game.team2,
-            spread: team2Spread
-        };
+    const homeTeam = normalizeTeam(game.home_team);
+    const picked = normalizeTeam(pickedTeam);
+    const team1 = normalizeTeam(game.team1);
+    const team2 = normalizeTeam(game.team2);
+
+    if (!homeTeam || (picked !== team1 && picked !== team2)) {
+        console.warn("Team mismatch:",pickedTeam,game);
+        return false;
+    }
+
+    const homeScore = Number(game.home_score);
+    const awayScore = Number(game.away_score);
+
+    const pickedScore = picked === homeTeam ? homeScore : awayScore;
+    const opponentScore = picked === homeTeam ? awayScore : homeScore;
+
+    const atsResult = (pickedScore - opponentScore) + spread;
+
+    if (atsResult > 0) return true;
+    if (atsResult < 0) return false;
+
+    return spread < 0;
+}
+
+function getFavoriteForGame(game) {
+    const team1Spread = parseSpreadForTeam(game.spread,game.team1);
+    const team2Spread = parseSpreadForTeam(game.spread,game.team2);
+
+    if (team1Spread !== null && team1Spread < 0) {
+        return {team:game.team1,spread:team1Spread};
+    }
+
+    if (team2Spread !== null && team2Spread < 0) {
+        return {team:game.team2,spread:team2Spread};
     }
 
     return null;
 }
-
 
 /* -------------------------------------------------------
    MASCOTS
 ------------------------------------------------------- */
 
 function getMascotName(team) {
-
     const mascotNames = {
-
-        "Arizona Cardinals": "Cardinals",
-        "Atlanta Falcons": "Falcons",
-        "Baltimore Ravens": "Ravens",
-        "Buffalo Bills": "Bills",
-        "Carolina Panthers": "Panthers",
-        "Chicago Bears": "Bears",
-        "Cincinnati Bengals": "Bengals",
-        "Cleveland Browns": "Browns",
-        "Dallas Cowboys": "Cowboys",
-        "Denver Broncos": "Broncos",
-        "Detroit Lions": "Lions",
-        "Green Bay Packers": "Packers",
-        "Houston Texans": "Texans",
-        "Indianapolis Colts": "Colts",
-        "Jacksonville Jaguars": "Jaguars",
-        "Kansas City Chiefs": "Chiefs",
-        "Las Vegas Raiders": "Raiders",
-        "Los Angeles Chargers": "Chargers",
-        "Los Angeles Rams": "Rams",
-        "Miami Dolphins": "Dolphins",
-        "Minnesota Vikings": "Vikings",
-        "New England Patriots": "Patriots",
-        "New Orleans Saints": "Saints",
-        "New York Giants": "Giants",
-        "New York Jets": "Jets",
-        "Philadelphia Eagles": "Eagles",
-        "Pittsburgh Steelers": "Steelers",
-        "San Francisco 49ers": "49ers",
-        "Seattle Seahawks": "Seahawks",
-        "Tampa Bay Buccaneers": "Buccaneers",
-        "Tennessee Titans": "Titans",
-        "Washington Commanders": "Commanders"
-
+        "Arizona Cardinals":"Cardinals",
+        "Atlanta Falcons":"Falcons",
+        "Baltimore Ravens":"Ravens",
+        "Buffalo Bills":"Bills",
+        "Carolina Panthers":"Panthers",
+        "Chicago Bears":"Bears",
+        "Cincinnati Bengals":"Bengals",
+        "Cleveland Browns":"Browns",
+        "Dallas Cowboys":"Cowboys",
+        "Denver Broncos":"Broncos",
+        "Detroit Lions":"Lions",
+        "Green Bay Packers":"Packers",
+        "Houston Texans":"Texans",
+        "Indianapolis Colts":"Colts",
+        "Jacksonville Jaguars":"Jaguars",
+        "Kansas City Chiefs":"Chiefs",
+        "Las Vegas Raiders":"Raiders",
+        "Los Angeles Chargers":"Chargers",
+        "Los Angeles Rams":"Rams",
+        "Miami Dolphins":"Dolphins",
+        "Minnesota Vikings":"Vikings",
+        "New England Patriots":"Patriots",
+        "New Orleans Saints":"Saints",
+        "New York Giants":"Giants",
+        "New York Jets":"Jets",
+        "Philadelphia Eagles":"Eagles",
+        "Pittsburgh Steelers":"Steelers",
+        "San Francisco 49ers":"49ers",
+        "Seattle Seahawks":"Seahawks",
+        "Tampa Bay Buccaneers":"Buccaneers",
+        "Tennessee Titans":"Titans",
+        "Washington Commanders":"Commanders"
     };
 
     return mascotNames[team] || team;
 }
-
 
 /* -------------------------------------------------------
    WEEK DROPDOWN
 ------------------------------------------------------- */
 
 async function updateWeekDropdown() {
+    const select = document.getElementById("weekSelect");
+    const currentWeek = select.value;
 
-    const select =
-        document.getElementById("weekSelect");
-
-    const currentWeek =
-        select.value;
-
-    const {
-        data: games,
-        error
-    } =
-        await supabaseClient
-            .from("games")
-            .select("week,home_score,away_score")
-            .gte("week", 1)
-            .lte("week", 18);
+    const {data:games,error} = await supabaseClient
+        .from("games")
+        .select("week,home_score,away_score")
+        .gte("week",1)
+        .lte("week",18);
 
     if (error) {
-
-        console.error(
-            "Error loading week status:",
-            error
-        );
-
+        console.error("Error loading week status:",error);
         return;
     }
 
     for (let week = 1; week <= 18; week++) {
-
-        const weekGames =
-            games.filter(
-                game =>
-                    Number(game.week) === week
-            );
+        const weekGames = games.filter(
+            game => Number(game.week) === week
+        );
 
         const completed =
             weekGames.length > 0 &&
-            weekGames.every(
-                game =>
-                    game.home_score !== null &&
-                    game.home_score !== undefined &&
-                    game.away_score !== null &&
-                    game.away_score !== undefined
-            );
+            weekGames.every(game => isGameCompleted(game));
 
-        const option =
-            select.querySelector(
-                `option[value="${week}"]`
-            );
+        const option = select.querySelector(
+            `option[value="${week}"]`
+        );
 
         if (option) {
-
-            option.textContent =
-                completed
-                    ? `Week ${week} ✓`
-                    : `Week ${week}`;
+            option.textContent = completed
+                ? `Week ${week} ✓`
+                : `Week ${week}`;
         }
     }
 
     select.value = currentWeek;
 }
 
-
 /* -------------------------------------------------------
    GAME RESULTS
 ------------------------------------------------------- */
 
 function buildGameResults(games) {
-
     if (!games || games.length === 0) {
-
         document.getElementById("gameResults").innerHTML =
             "<p>No games found for this week.</p>";
-
         return;
     }
 
-    games.sort(
-        (a, b) =>
-            new Date(a.game_time) -
-            new Date(b.game_time)
+    games.sort((a,b) =>
+        new Date(a.game_time) - new Date(b.game_time)
     );
 
     let html = `
-
-<table class="game-results">
-
-<thead>
-<tr>
-<th>AWAY TEAM</th>
-<th>SCORE</th>
-<th></th>
-<th>SCORE</th>
-<th>HOME TEAM</th>
-</tr>
-</thead>
-
-<tbody>
-`;
+    <table class="game-results">
+    <thead>
+    <tr>
+    <th>AWAY TEAM</th>
+    <th>SCORE</th>
+    <th></th>
+    <th>SCORE</th>
+    <th>HOME TEAM</th>
+    </tr>
+    </thead>
+    <tbody>`;
 
     games.forEach(game => {
-
         const homeTeam = game.home_team;
 
         const awayTeam =
-            homeTeam === game.team1
+            normalizeTeam(homeTeam) === normalizeTeam(game.team1)
                 ? game.team2
                 : game.team1;
 
         const awayScore = game.away_score;
         const homeScore = game.home_score;
-
-        const hasScores =
-            awayScore !== null &&
-            awayScore !== undefined &&
-            homeScore !== null &&
-            homeScore !== undefined;
+        const hasScores = isGameCompleted(game);
 
         let awayClass = "game-pending";
         let homeClass = "game-pending";
@@ -588,88 +519,24 @@ function buildGameResults(games) {
         let homeIcon = "";
 
         if (hasScores) {
-
-            /*
-                ACTUAL GAME WINNER ICON
-            */
-
             if (Number(awayScore) > Number(homeScore)) {
-
                 awayIcon = " 🏆";
-
             } else if (Number(homeScore) > Number(awayScore)) {
-
                 homeIcon = " 🏆";
             }
 
-            const awaySpread =
-                parseSpreadForTeam(game.spread, awayTeam);
+            const awayCovered = pickCovered(game,awayTeam);
+            const homeCovered = pickCovered(game,homeTeam);
 
-            const homeSpread =
-                parseSpreadForTeam(game.spread, homeTeam);
-
-            /*
-                ATS COLORING
-
-                The favorite is the sole winner
-                when the final score lands exactly
-                on the spread.
-            */
-
-            if (
-                awaySpread !== null &&
-                homeSpread !== null
-            ) {
-
-                const awayCovered =
-                    pickCovered(game, awayTeam);
-
-                const homeCovered =
-                    pickCovered(game, homeTeam);
-
-                if (awayCovered && !homeCovered) {
-
-                    awayClass = "game-winner";
-                    homeClass = "game-loser";
-
-                } else if (homeCovered && !awayCovered) {
-
-                    homeClass = "game-winner";
-                    awayClass = "game-loser";
-
-                } else {
-
-                    /*
-                        Fallback for invalid or
-                        incomplete spread data.
-                    */
-
-                    awayClass = "game-pending";
-                    homeClass = "game-pending";
-                }
-
+            if (awayCovered && !homeCovered) {
+                awayClass = "game-winner";
+                homeClass = "game-loser";
+            } else if (homeCovered && !awayCovered) {
+                homeClass = "game-winner";
+                awayClass = "game-loser";
             } else {
-
-                /*
-                    If there is no usable spread,
-                    use actual game winner.
-                */
-
-                if (Number(awayScore) > Number(homeScore)) {
-
-                    awayClass = "game-winner";
-                    homeClass = "game-loser";
-
-                } else if (Number(homeScore) > Number(awayScore)) {
-
-                    homeClass = "game-winner";
-                    awayClass = "game-loser";
-
-                } else {
-
-                    awayClass = "game-winner";
-                    homeClass = "game-winner";
-                }
+                awayClass = "game-pending";
+                homeClass = "game-pending";
             }
         }
 
@@ -678,775 +545,439 @@ function buildGameResults(games) {
         let awayName = getMascotName(awayTeam);
         let homeName = getMascotName(homeTeam);
 
-        if (favorite && favorite.team === awayTeam) {
-
-            awayName +=
-                ` <span class="favorite-spread">${favorite.spread}</span>`;
+        if (favorite && normalizeTeam(favorite.team) === normalizeTeam(awayTeam)) {
+            awayName += ` <span class="favorite-spread">${favorite.spread}</span>`;
         }
 
-        if (favorite && favorite.team === homeTeam) {
-
-            homeName +=
-                ` <span class="favorite-spread">${favorite.spread}</span>`;
+        if (favorite && normalizeTeam(favorite.team) === normalizeTeam(homeTeam)) {
+            homeName += ` <span class="favorite-spread">${favorite.spread}</span>`;
         }
 
         html += `
-
-<tr>
-
-<td class="game-team ${awayClass}">
-${awayName}${awayIcon}
-</td>
-
-<td class="game-score ${awayClass}">
-${hasScores ? awayScore : "—"}
-</td>
-
-<td class="game-vs">
-vs.
-</td>
-
-<td class="game-score ${homeClass}">
-${hasScores ? homeScore : "—"}
-</td>
-
-<td class="game-team ${homeClass}">
-${homeIcon}${homeName}
-</td>
-
-</tr>
-`;
+        <tr>
+        <td class="game-team ${awayClass}">${awayName}${awayIcon}</td>
+        <td class="game-score ${awayClass}">${hasScores ? awayScore : "—"}</td>
+        <td class="game-vs">vs.</td>
+        <td class="game-score ${homeClass}">${hasScores ? homeScore : "—"}</td>
+        <td class="game-team ${homeClass}">${homeIcon}${homeName}</td>
+        </tr>`;
     });
 
-    html += `
-
-</tbody>
-
-</table>
-`;
+    html += "</tbody></table>";
 
     document.getElementById("gameResults").innerHTML = html;
 }
 
-
 /* -------------------------------------------------------
-   ATS CALCULATION
-
-   EXACT SPREAD = FAVORITE WINS
-
-   This function controls:
-   1. Player pick colors
-   2. Weekly confidence points
-   3. Season win totals
+   LOAD ALL PICKS IN BATCHES
 ------------------------------------------------------- */
 
-function pickCovered(game, pickedTeam) {
-
-    const homeScore = Number(game.home_score);
-    const awayScore = Number(game.away_score);
-
-    if (
-        game.home_score === null ||
-        game.home_score === undefined ||
-        game.away_score === null ||
-        game.away_score === undefined ||
-        Number.isNaN(homeScore) ||
-        Number.isNaN(awayScore)
-    ) {
-        return false;
-    }
-
-    const homeTeam = game.home_team;
-
-    const pickedScore =
-        pickedTeam === homeTeam
-            ? homeScore
-            : awayScore;
-
-    const opponentScore =
-        pickedTeam === homeTeam
-            ? awayScore
-            : homeScore;
-
-    const spread =
-        parseSpreadForTeam(
-            game.spread,
-            pickedTeam
-        );
-
-    if (spread === null) {
-        return false;
-    }
-
-    const adjustedScore =
-        pickedScore + spread;
-
-    /*
-        CLEAR COVER:
-        Picked team wins.
-    */
-
-    if (adjustedScore > opponentScore) {
-        return true;
-    }
-
-    /*
-        CLEAR LOSS:
-        Picked team loses.
-    */
-
-    if (adjustedScore < opponentScore) {
-        return false;
-    }
-
-    /*
-        EXACT SPREAD:
-        Favorite wins.
-        Underdog loses.
-
-        Negative spread = favorite.
-        Positive spread = underdog.
-    */
-
-    return spread < 0;
-}
-
-
-/* -------------------------------------------------------
-   MAIN LIVE LOAD
-------------------------------------------------------- */
-
-async function loadLivePicks() {
-
-    const selectedWeek =
-        parseInt(
-            document.getElementById("weekSelect").value
-        );
-
-    document.getElementById("weeklyStandingsTitle").innerText =
-        "🏆 Current Week Standings — Week " + selectedWeek;
-
-    const status =
-        document.getElementById("status");
-
-    status.innerText = "Loading live results...";
-
-
-    /*
-        STEP 1:
-        Load selected week's games.
-    */
-
-    const {
-        data: games,
-        error: gamesError
-    } =
-        await supabaseClient
-            .from("games")
-            .select(
-                "id,week,team1,team2,home_team,spread,home_score,away_score,game_time"
-            )
-            .eq("week", selectedWeek);
-
-    if (gamesError) {
-
-        console.error(gamesError);
-
-        status.innerText = "Error loading games.";
-
-        return;
-    }
-
-
-    /*
-        STEP 2:
-        Load ALL picks in batches.
-    */
-
+async function loadAllPicks() {
     let allPicks = [];
     let from = 0;
     const batchSize = 1000;
 
     while (true) {
+        const {data:batch,error} = await supabaseClient
+            .from("Picks")
+            .select('"player-name",game_id,"team-picked",confidence,week,id')
+            .order("id",{ascending:true})
+            .range(from,from+batchSize-1);
 
-        const {
-            data: batch,
-            error: picksError
-        } =
-            await supabaseClient
-                .from("Picks")
-                .select('"player-name",game_id,"team-picked",confidence,week,id')
-                .order("id", { ascending: true })
-                .range(from, from + batchSize - 1);
+        if (error) throw error;
 
-        if (picksError) {
-
-            console.error("Error loading picks:", picksError);
-
-            status.innerText = "Error loading picks.";
-
-            return;
-        }
+        if (!batch || batch.length === 0) break;
 
         allPicks.push(...batch);
 
-        if (batch.length < batchSize) {
-            break;
-        }
+        if (batch.length < batchSize) break;
 
         from += batchSize;
     }
 
-
-    /*
-        STEP 3:
-        Build results.
-    */
-
-    const results = {};
-
-    games.forEach(game => {
-
-        const hasScores =
-            game.home_score !== null &&
-            game.home_score !== undefined &&
-            game.away_score !== null &&
-            game.away_score !== undefined;
-
-        results[game.id] = {
-            completed: hasScores,
-            game: game
-        };
-    });
-
-
-    /*
-        STEP 4:
-        Game Results.
-    */
-
-    buildGameResults(games);
-
-
-    /*
-        STEP 5:
-        Update week dropdown.
-    */
-
-    await updateWeekDropdown();
-
-
-    /*
-        STEP 6:
-        Build player list.
-    */
-
-    const players = [];
-
-    allPicks.forEach(pick => {
-
-        const name = pick["player-name"];
-
-        if (name && !players.includes(name)) {
-            players.push(name);
-        }
-    });
-
-
-    /*
-
-/* -------------------------------------------------------
-   STEP 7:
-   Weekly data — score only displayed picks
-------------------------------------------------------- */
-
-const weeklyData = {};
-
-players.forEach(player => {
-    weeklyData[player] = {
-        picks: {},
-        points: 0,
-        wins: 0
-    };
-});
-
-/*
-   First build the picks exactly as the
-   Player Picks grid displays them.
-   Duplicate confidence records are overwritten.
-*/
-
-allPicks
-    .filter(pick => Number(pick.week) === selectedWeek)
-    .forEach(pick => {
-        const player = pick["player-name"];
-        const confidence = Number(pick.confidence);
-
-        if (!weeklyData[player]) {
-            weeklyData[player] = {
-                picks: {},
-                points: 0,
-                wins: 0
-            };
-        }
-
-        weeklyData[player].picks[confidence] = {
-            team: pick["team-picked"],
-            gameId: pick.game_id
-        };
-    });
-
-/*
-   Now score only the picks that remain
-   in the displayed confidence slots.
-*/
-
-players.forEach(player => {
-
-    Object.entries(weeklyData[player].picks)
-        .forEach(([confidence, pick]) => {
-
-            const result = results[pick.gameId];
-
-            if (result && result.completed) {
-
-                if (pickCovered(result.game, pick.team)) {
-
-                    weeklyData[player].points += Number(confidence);
-                    weeklyData[player].wins++;
-                }
-            }
-        });
-});
-
-
-
-    /*
-        STEP 8:
-        Load all season games.
-    */
-
-    const {
-        data: seasonGames,
-        error: seasonGamesError
-    } =
-        await supabaseClient
-            .from("games")
-            .select(
-                "id,week,team1,team2,home_team,spread,home_score,away_score"
-            );
-
-    if (seasonGamesError) {
-
-        console.error(
-            "Season games error:",
-            seasonGamesError
-        );
-
-        status.innerText = "Error loading season games.";
-
-        return;
-    }
-
-
-    /*
-        STEP 9:
-        Season results.
-    */
-
-    const seasonResults = {};
-
-    seasonGames.forEach(game => {
-
-        const hasScores =
-            game.home_score !== null &&
-            game.home_score !== undefined &&
-            game.away_score !== null &&
-            game.away_score !== undefined;
-
-        seasonResults[game.id] = {
-            completed: hasScores,
-            game: game
-        };
-    });
-
-
-    /*
-        STEP 10:
-        Season wins.
-    */
-
-    const seasonData = {};
-
-    players.forEach(player => {
-
-        seasonData[player] = {
-            wins: 0
-        };
-    });
-
-    allPicks.forEach(pick => {
-
-        const player = pick["player-name"];
-
-        const result =
-            seasonResults[pick.game_id];
-
-        if (result && result.completed) {
-
-            if (
-                pickCovered(
-                    result.game,
-                    pick["team-picked"]
-                )
-            ) {
-
-                seasonData[player].wins++;
-            }
-        }
-    });
-
-
-    /*
-        STEP 11:
-        Weekly standings.
-
-        Sorted by confidence points.
-    */
-
-    const weeklyPlayers =
-        [...players].sort(
-            (a, b) =>
-                weeklyData[b].points -
-                weeklyData[a].points
-        );
-
-    let weeklyHtml = `
-
-<table>
-
-<thead>
-
-<tr>
-<th>Rank</th>
-<th>Player</th>
-<th>Wins</th>
-<th>Confidence Points</th>
-</tr>
-
-</thead>
-
-<tbody>
-`;
-
-    weeklyPlayers.forEach((player, index) => {
-
-        weeklyHtml += `
-
-<tr>
-
-<td>
-${index + 1}
-</td>
-
-<td>
-<strong>${player}</strong>
-</td>
-
-<td class="season-win">
-${weeklyData[player].wins}
-</td>
-
-<td class="total">
-${weeklyData[player].points}
-</td>
-
-</tr>
-`;
-    });
-
-    weeklyHtml += `
-
-</tbody>
-
-</table>
-`;
-
-    document.getElementById("weeklyStandings").innerHTML =
-        weeklyHtml;
-
-
-    /*
-        STEP 12:
-        Season standings.
-    */
-
-    const seasonPlayers =
-        [...players].sort(
-            (a, b) =>
-                seasonData[b].wins -
-                seasonData[a].wins
-        );
-
-    let seasonHtml = `
-
-<table>
-
-<thead>
-
-<tr>
-<th>Rank</th>
-<th>Player</th>
-<th>Total Wins</th>
-</tr>
-
-</thead>
-
-<tbody>
-`;
-
-    seasonPlayers.forEach((player, index) => {
-
-        seasonHtml += `
-
-<tr>
-
-<td>
-${index + 1}
-</td>
-
-<td>
-<strong>${player}</strong>
-</td>
-
-<td class="season-win">
-${seasonData[player].wins}
-</td>
-
-</tr>
-`;
-    });
-
-    seasonHtml += `
-
-</tbody>
-
-</table>
-`;
-
-    document.getElementById("seasonStandings").innerHTML =
-        seasonHtml;
-
-
-    /*
-        STEP 13:
-        Player data.
-    */
-
-    const playerData = {};
-
-    players.forEach(player => {
-
-        playerData[player] = {
-
-            picks: weeklyData[player].picks,
-
-            points: weeklyData[player].points
-        };
-    });
-
-
-    /*
-        Players displayed in
-        current-week standings order.
-    */
-
-    const displayPlayers =
-        [...players].sort(
-            (a, b) =>
-                weeklyData[b].points -
-                weeklyData[a].points
-        );
-
-    let html = `
-
-<table>
-
-<thead>
-
-<tr>
-
-<th class="confidence">
-Confidence
-</th>
-`;
-
-    displayPlayers.forEach(player => {
-
-        html += `
-
-<th class="player-header">
-${player}
-</th>
-`;
-    });
-
-    html += `
-
-</tr>
-
-</thead>
-
-<tbody>
-`;
-
-
-    /*
-        Confidence 10 through 1.
-    */
-
-    for (let confidence = 10; confidence >= 1; confidence--) {
-
-        html += `
-
-<tr>
-
-<td class="confidence">
-${confidence}
-</td>
-`;
-
-        displayPlayers.forEach(player => {
-
-            const pick =
-                playerData[player].picks[confidence];
-
-            if (!pick) {
-
-                html += `
-
-<td class="pending">
-—
-</td>
-`;
-
-                return;
-            }
-
-            const result =
-                results[pick.gameId];
-
-            let className = "pending";
-
-            if (result && result.completed) {
-
-                if (
-                    pickCovered(
-                        result.game,
-                        pick.team
-                    )
-                ) {
-
-                    className = "correct";
-
-                } else {
-
-                    className = "incorrect";
-                }
-            }
-
-            const mascot =
-                getMascotName(pick.team);
-
-            html += `
-
-<td class="pick ${className}">
-${mascot}
-</td>
-`;
-        });
-
-        html += `
-
-</tr>
-`;
-    }
-
-
-    /*
-        TOTAL ROW
-    */
-
-    html += `
-
-<tr>
-
-<td class="confidence">
-TOTAL
-</td>
-`;
-
-    displayPlayers.forEach(player => {
-
-        html += `
-
-<td class="total">
-${playerData[player].points}
-</td>
-`;
-    });
-
-    html += `
-
-</tr>
-
-</tbody>
-
-</table>
-`;
-
-    document.getElementById("liveTable").innerHTML =
-        html;
-
-
-    /*
-        FINISHED SUCCESSFULLY
-    */
-
-    status.innerText =
-        "Last updated: " +
-        new Date().toLocaleTimeString();
+    return allPicks;
 }
 
-
 /* -------------------------------------------------------
-   INITIAL LOAD
+   DEDUPLICATE PICKS THE SAME WAY EACH TIME
 ------------------------------------------------------- */
 
-updateWeekDropdown()
-    .then(() => {
+function deduplicatePicks(picks,games) {
+    const gameMap = {};
 
-        loadLivePicks();
-
+    games.forEach(game => {
+        gameMap[String(game.id)] = game;
     });
 
+    const seen = new Set();
+    const unique = [];
+
+    for (const pick of picks) {
+        const game = gameMap[String(pick.game_id)];
+        const week = game ? game.week : pick.week;
+        const player = pick["player-name"];
+        const confidence = pick.confidence;
+
+        if (!player || confidence === null || confidence === undefined) {
+            unique.push(pick);
+            continue;
+        }
+
+        const key = [
+            String(player).trim().toLowerCase(),
+            String(week),
+            String(confidence)
+        ].join("|");
+
+        if (seen.has(key)) continue;
+
+        seen.add(key);
+        unique.push(pick);
+    }
+
+    return unique;
+}
 
 /* -------------------------------------------------------
-   AUTO REFRESH EVERY 5 MINUTES
+   MAIN LIVE LOAD
 ------------------------------------------------------- */
 
-setInterval(
-    async () => {
+let isLoading = false;
+
+async function loadLivePicks() {
+    if (isLoading) return;
+
+    isLoading = true;
+
+    const selectedWeek = parseInt(
+        document.getElementById("weekSelect").value
+    );
+
+    const status = document.getElementById("status");
+
+    document.getElementById("weeklyStandingsTitle").innerText =
+        "🏆 Current Week Standings — Week " + selectedWeek;
+
+    status.innerText = "Loading live results...";
+
+    try {
+        /* LOAD SELECTED WEEK GAMES */
+
+        const {data:games,error:gamesError} = await supabaseClient
+            .from("games")
+            .select("id,week,team1,team2,home_team,spread,home_score,away_score,game_time")
+            .eq("week",selectedWeek);
+
+        if (gamesError) throw gamesError;
+
+        /* LOAD ALL SEASON GAMES */
+
+        const {data:seasonGames,error:seasonGamesError} = await supabaseClient
+            .from("games")
+            .select("id,week,team1,team2,home_team,spread,home_score,away_score");
+
+        if (seasonGamesError) throw seasonGamesError;
+
+        /* LOAD ALL PICKS */
+
+        let allPicks = await loadAllPicks();
+
+        /* SAME DEDUPLICATION RULE AS LEADERBOARD */
+
+        allPicks = deduplicatePicks(allPicks,seasonGames);
+
+        console.log(
+            "Games:",seasonGames.length,
+            "Picks after deduplication:",allPicks.length
+        );
+
+        /* BUILD GAME LOOKUP */
+
+        const seasonResults = {};
+
+        seasonGames.forEach(game => {
+            seasonResults[String(game.id)] = {
+                completed:isGameCompleted(game),
+                game:game
+            };
+        });
+
+        const weeklyResults = {};
+
+        games.forEach(game => {
+            weeklyResults[String(game.id)] = {
+                completed:isGameCompleted(game),
+                game:game
+            };
+        });
+
+        /* GAME RESULTS */
+
+        buildGameResults(games);
+
+        /* WEEK DROPDOWN */
 
         await updateWeekDropdown();
 
-        loadLivePicks();
+        /* PLAYER LIST */
 
-    },
-    300000
-);
+        const players = [];
+
+        allPicks.forEach(pick => {
+            const name = pick["player-name"];
+
+            if (name && !players.includes(name)) {
+                players.push(name);
+            }
+        });
+
+        /* ------------------------------------------------
+           WEEKLY DATA
+        ------------------------------------------------ */
+
+        const weeklyData = {};
+
+        players.forEach(player => {
+            weeklyData[player] = {
+                picks:{},
+                points:0,
+                wins:0
+            };
+        });
+
+        allPicks.forEach(pick => {
+            const gameResult = weeklyResults[String(pick.game_id)];
+
+            if (!gameResult || Number(gameResult.game.week) !== selectedWeek) {
+                return;
+            }
+
+            const player = pick["player-name"];
+            const confidence = Number(pick.confidence);
+
+            if (!weeklyData[player]) {
+                weeklyData[player] = {
+                    picks:{},
+                    points:0,
+                    wins:0
+                };
+            }
+
+            weeklyData[player].picks[confidence] = {
+                team:pick["team-picked"],
+                gameId:pick.game_id
+            };
+        });
+
+        /* SCORE WEEKLY PICKS */
+
+        players.forEach(player => {
+            Object.entries(weeklyData[player].picks).forEach(
+                ([confidence,pick]) => {
+                    const result = weeklyResults[String(pick.gameId)];
+
+                    if (!result || !result.completed) return;
+
+                    if (pickCovered(result.game,pick.team)) {
+                        weeklyData[player].points += Number(confidence);
+                        weeklyData[player].wins++;
+                    }
+                }
+            );
+        });
+
+        /* ------------------------------------------------
+           SEASON DATA
+           Same scoring and deduplicated picks as leaderboard.
+        ------------------------------------------------ */
+
+        const seasonData = {};
+
+        players.forEach(player => {
+            seasonData[player] = {wins:0};
+        });
+
+        allPicks.forEach(pick => {
+            const player = pick["player-name"];
+            const result = seasonResults[String(pick.game_id)];
+
+            if (!player || !result || !result.completed) return;
+
+            if (!seasonData[player]) {
+                seasonData[player] = {wins:0};
+            }
+
+            if (pickCovered(result.game,pick["team-picked"])) {
+                seasonData[player].wins++;
+            }
+        });
+
+        /* ------------------------------------------------
+           WEEKLY STANDINGS
+        ------------------------------------------------ */
+
+        const weeklyPlayers = [...players].sort((a,b) =>
+            weeklyData[b].points - weeklyData[a].points
+        );
+
+        let weeklyHtml = `
+        <table>
+        <thead>
+        <tr>
+        <th>Rank</th>
+        <th>Player</th>
+        <th>Wins</th>
+        <th>Confidence Points</th>
+        </tr>
+        </thead>
+        <tbody>`;
+
+        weeklyPlayers.forEach((player,index) => {
+            weeklyHtml += `
+            <tr>
+            <td>${index+1}</td>
+            <td><strong>${player}</strong></td>
+            <td class="season-win">${weeklyData[player].wins}</td>
+            <td class="total">${weeklyData[player].points}</td>
+            </tr>`;
+        });
+
+        weeklyHtml += "</tbody></table>";
+
+        document.getElementById("weeklyStandings").innerHTML = weeklyHtml;
+
+        /* ------------------------------------------------
+           SEASON STANDINGS
+        ------------------------------------------------ */
+
+        const seasonPlayers = [...players].sort((a,b) =>
+            seasonData[b].wins - seasonData[a].wins
+        );
+
+        let seasonHtml = `
+        <table>
+        <thead>
+        <tr>
+        <th>Rank</th>
+        <th>Player</th>
+        <th>Total Wins</th>
+        </tr>
+        </thead>
+        <tbody>`;
+
+        seasonPlayers.forEach((player,index) => {
+            seasonHtml += `
+            <tr>
+            <td>${index+1}</td>
+            <td><strong>${player}</strong></td>
+            <td class="season-win">${seasonData[player].wins}</td>
+            </tr>`;
+        });
+
+        seasonHtml += "</tbody></table>";
+
+        document.getElementById("seasonStandings").innerHTML = seasonHtml;
+
+        /* ------------------------------------------------
+           PLAYER PICKS GRID
+        ------------------------------------------------ */
+
+        const playerData = {};
+
+        players.forEach(player => {
+            playerData[player] = {
+                picks:weeklyData[player].picks,
+                points:weeklyData[player].points
+            };
+        });
+
+        const displayPlayers = [...players].sort((a,b) =>
+            weeklyData[b].points - weeklyData[a].points
+        );
+
+        let html = `
+        <table>
+        <thead>
+        <tr>
+        <th class="confidence">Confidence</th>`;
+
+        displayPlayers.forEach(player => {
+            html += `<th class="player-header">${player}</th>`;
+        });
+
+        html += "</tr></thead><tbody>";
+
+        /* CONFIDENCE 10 THROUGH 1 */
+
+        for (let confidence = 10; confidence >= 1; confidence--) {
+            html += `
+            <tr>
+            <td class="confidence">${confidence}</td>`;
+
+            displayPlayers.forEach(player => {
+                const pick = playerData[player].picks[confidence];
+
+                if (!pick) {
+                    html += `<td class="pending">—</td>`;
+                    return;
+                }
+
+                const result = weeklyResults[String(pick.gameId)];
+
+                let className = "pending";
+
+                if (result && result.completed) {
+                    className = pickCovered(result.game,pick.team)
+                        ? "correct"
+                        : "incorrect";
+                }
+
+                const mascot = getMascotName(pick.team);
+
+                html += `<td class="pick ${className}">${mascot}</td>`;
+            });
+
+            html += "</tr>";
+        }
+
+        /* TOTAL ROW */
+
+        html += `
+        <tr>
+        <td class="confidence">TOTAL</td>`;
+
+        displayPlayers.forEach(player => {
+            html += `<td class="total">${playerData[player].points}</td>`;
+        });
+
+        html += "</tr></tbody></table>";
+
+        document.getElementById("liveTable").innerHTML = html;
+
+        status.innerText =
+            "Last updated: " + new Date().toLocaleTimeString();
+
+    } catch (error) {
+        console.error("Live picks loading error:",error);
+        status.innerText = "Error loading results. Check the browser console.";
+    } finally {
+        isLoading = false;
+    }
+}
+
+/* -------------------------------------------------------
+   INITIAL LOAD AND AUTO REFRESH
+------------------------------------------------------- */
+
+updateWeekDropdown().then(() => {
+    loadLivePicks();
+});
+
+setInterval(async () => {
+    await updateWeekDropdown();
+    loadLivePicks();
+},300000);
 
 </script>
-
 </body>
 </html>
