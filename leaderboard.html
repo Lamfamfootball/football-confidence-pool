@@ -7,177 +7,483 @@
 <title>LamFam Football Pool 2026-2027 Leaderboard</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-body{font-family:Arial,sans-serif;margin:0;background:#f4f4f4;color:#111827}header{background:#111827;color:white;text-align:center;padding:25px 15px}main{max-width:750px;margin:20px auto;padding:15px}.card{background:white;padding:20px;margin-bottom:20px;border-radius:10px;box-shadow:0 3px 10px rgba(0,0,0,.08)}table{width:100%;border-collapse:collapse;margin-top:15px}th,td{padding:12px 8px;border-bottom:1px solid #ddd;text-align:center}th{background:#111827;color:white}td:first-child,th:first-child{text-align:left}.rank{font-weight:bold}.total{font-weight:bold;font-size:18px}.error{color:#dc2626;font-weight:bold}.winner{font-weight:bold;font-size:18px}#winsByWeek{width:100%;overflow-x:auto}#winsByWeek table{min-width:500px}#winsByWeek th,#winsByWeek td{white-space:nowrap}
+body{font-family:Arial,sans-serif;margin:0;background:#f4f4f4;color:#111827}
+header{background:#111827;color:white;text-align:center;padding:25px 15px}
+main{max-width:750px;margin:20px auto;padding:15px}
+.card{background:white;padding:20px;margin-bottom:20px;border-radius:10px;box-shadow:0 3px 10px rgba(0,0,0,.08)}
+table{width:100%;border-collapse:collapse;margin-top:15px}
+th,td{padding:12px 8px;border-bottom:1px solid #ddd;text-align:center}
+th{background:#111827;color:white}
+td:first-child,th:first-child{text-align:left}
+.rank{font-weight:bold}
+.total{font-weight:bold;font-size:18px}
+.error{color:#dc2626;font-weight:bold}
+.winner{font-weight:bold;font-size:18px}
+#winsByWeek{width:100%;overflow-x:auto}
+#winsByWeek table{min-width:500px}
+#winsByWeek th,#winsByWeek td{white-space:nowrap}
 </style>
 </head>
 <body>
-<header><h1>🏈 LamFam 2026-2027 Football Pool</h1><p>Leaderboard</p></header>
+
+<header>
+<h1>🏈 LamFam 2026-2027 Football Pool</h1>
+<p>Leaderboard</p>
+</header>
+
 <main>
-<div class="card"><h2>🏆 Weekly Winners</h2><div id="weeklyWinners">Loading weekly winners...</div></div>
-<div class="card"><h2>📈 Wins by Week — Progression</h2><div id="winsByWeek">Loading wins by week...</div></div>
-<div class="card"><h2>🏆 Season Standings</h2><div id="seasonLeaderboard">Loading season standings...</div></div>
+<div class="card">
+<h2>🏆 Weekly Winners</h2>
+<div id="weeklyWinners">Loading weekly winners...</div>
+</div>
+
+<div class="card">
+<h2>📈 Wins by Week — Progression</h2>
+<div id="winsByWeek">Loading wins by week...</div>
+</div>
+
+<div class="card">
+<h2>🏆 Season Standings</h2>
+<div id="seasonLeaderboard">Loading season standings...</div>
+</div>
 </main>
+
 <script>
-// SUPABASE
 const SUPABASE_URL = "https://bgkcnsnydchfghyhwurw.supabase.co";
 const SUPABASE_KEY = "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZLz";
 const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-// Load records in batches to avoid Supabase's 1,000-row limit.
+/* LOAD ALL RECORDS */
+
 async function fetchAllRows(tableName, columns, orderColumns) {
-  const batchSize=1000; let allRows=[]; let from=0;
-  while(true){
-    let query=supabaseClient.from(tableName).select(columns);
-    orderColumns.forEach(column=>{query=query.order(column,{ascending:true});});
-    const {data,error}=await query.range(from,from+batchSize-1);
-    if(error){console.error("Error loading "+tableName,error);throw error;}
-    if(!data||data.length===0)break;
-    allRows=allRows.concat(data);
-    if(data.length<batchSize)break;
-    from+=batchSize;
-  }
-  console.log(tableName+" records loaded:",allRows.length);
-  return allRows;
-}
-async function loadAllData(){
-  const [games,picks]=await Promise.all([
-    fetchAllRows("games","id,week,team1,team2,spread,home_team,game_time,Winner,home_score,away_score",["week","id"]),
-    fetchAllRows("Picks","player-name,game_id,team-picked,confidence,week",["week","game_id","player-name"])
-  ]);
-  return {games,picks:deduplicatePicks(picks,games)};
-}
-function normalizeTeam(team){return team?String(team).trim().toLowerCase().replace(/\s+/g," "):"";}
-function escapeHTML(value){return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));}
-function isGameCompleted(game){
-  if(!game||game.Winner===null||game.Winner===undefined)return false;
-  const w=String(game.Winner).trim().toLowerCase();
-  return w!==""&&w!=="null"&&w!=="tbd";
-}
-function getTeamSpread(spread,team){
-  if(!spread||!team)return null;
-  for(const part of String(spread).split("/")){
-    const match=part.trim().match(/([+-]\d+(?:\.\d+)?)\s*$/);
-    if(!match)continue;
-    const n=Number(match[1]);
-    const teamName=part.replace(/([+-]\d+(?:\.\d+)?)\s*$/," ").trim();
-    if(normalizeTeam(teamName)===normalizeTeam(team))return n;
-  }
-  return null;
-}
+    const batchSize = 1000;
+    let allRows = [];
+    let from = 0;
 
-// Deduplicate by player/week/confidence: each participant has one confidence
-// slot per week. In duplicate cases, the first record in the loaded order wins.
-function deduplicatePicks(picks,games){
-  const gameMap=createGameMap(games),seen=new Set(),unique=[];
-  let duplicates=0;
-  for(const pick of picks){
-    const game=gameMap[String(pick.game_id)];
-    const week=game?game.week:pick.week;
-    const player=pick["player-name"];
-    const confidence=pick.confidence;
-    if(!player||confidence===null||confidence===undefined){unique.push(pick);continue;}
-    const key=[String(player).trim().toLowerCase(),String(week),String(confidence)].join("|");
-    if(seen.has(key)){duplicates++;continue;}
-    seen.add(key);unique.push(pick);
-  }
-  if(duplicates)console.warn("Duplicate confidence slots ignored:",duplicates);
-  return unique;
-}
+    while (true) {
+        let query = supabaseClient.from(tableName).select(columns);
 
-// Scoring rule: a positive ATS result is a win; negative is a loss.
-// On an exact ATS tie, only the favorite (negative spread) is credited.
-function pickIsWin(pick,game){
-  if(!pick||!game||!isGameCompleted(game))return false;
-  const pickedTeam=pick["team-picked"];
-  const spread=getTeamSpread(game.spread,pickedTeam);
-  if(spread===null){console.warn("Could not determine spread:",pickedTeam,game.spread);return false;}
-  if(game.home_score===null||game.away_score===null||game.home_score===undefined||game.away_score===undefined)return false;
-  const homeScore=Number(game.home_score),awayScore=Number(game.away_score);
-  if(!Number.isFinite(homeScore)||!Number.isFinite(awayScore))return false;
-  const picked=normalizeTeam(pickedTeam),team1=normalizeTeam(game.team1),team2=normalizeTeam(game.team2);
-  let pickedScore,opponentScore;
-  // team1 = away, team2 = home
-  if(picked===team1){pickedScore=awayScore;opponentScore=homeScore;}
-  else if(picked===team2){pickedScore=homeScore;opponentScore=awayScore;}
-  else{console.warn("Team mismatch:",pickedTeam,game.team1,game.team2);return false;}
-  const atsResult=(pickedScore-opponentScore)+spread;
-  if(atsResult>0)return true;
-  if(atsResult<0)return false;
-  return spread<0; // exact tie: favorite only
-}
-function createGameMap(games){const map={};games.forEach(g=>map[String(g.id)]=g);return map;}
+        orderColumns.forEach(column => {
+            query = query.order(column, {ascending:true});
+        });
 
-// Build all scoring once, using the same corrected win calculation throughout.
-function calculateStats(games,picks){
-  const gameMap=createGameMap(games),weekly={};
-  picks.forEach(pick=>{
-    const player=pick["player-name"],game=gameMap[String(pick.game_id)];
-    if(!player||!game||!isGameCompleted(game))return;
-    const week=Number(game.week);
-    if(!weekly[week])weekly[week]={};
-    if(!weekly[week][player])weekly[week][player]={wins:0,points:0};
-    if(pickIsWin(pick,game)){
-      weekly[week][player].wins++;
-      weekly[week][player].points+=Number(pick.confidence)||0;
+        const {data,error} = await query.range(from,from+batchSize-1);
+
+        if (error) {
+            console.error("Error loading " + tableName,error);
+            throw error;
+        }
+
+        if (!data || data.length === 0) break;
+
+        allRows = allRows.concat(data);
+
+        if (data.length < batchSize) break;
+
+        from += batchSize;
     }
-  });
-  return weekly;
+
+    console.log(tableName + " records loaded:",allRows.length);
+    return allRows;
 }
 
-function loadSeasonLeaderboard(weekly){
-  const container=document.getElementById("seasonLeaderboard"),totals={};
-  for(const week in weekly)for(const player in weekly[week]){
-    if(!totals[player])totals[player]={wins:0,points:0};
-    totals[player].wins+=weekly[week][player].wins;
-    totals[player].points+=weekly[week][player].points;
-  }
-  const names=Object.keys(totals).sort((a,b)=>totals[b].wins-totals[a].wins||totals[b].points-totals[a].points);
-  if(!names.length){container.innerHTML="<p>No player records found.</p>";return;}
-  let html="<table><thead><tr><th>Rank</th><th>Player</th><th>Total Wins</th><th>Confidence Points</th></tr></thead><tbody>";
-  names.forEach((p,i)=>html+=`<tr><td class="rank">${i+1}</td><td>${escapeHTML(p)}</td><td class="total">${totals[p].wins}</td><td>${totals[p].points}</td></tr>`);
-  container.innerHTML=html+"</tbody></table>";
+async function loadAllData() {
+    const [games,picks] = await Promise.all([
+        fetchAllRows(
+            "games",
+            "id,week,team1,team2,spread,home_team,game_time,Winner,home_score,away_score",
+            ["week","id"]
+        ),
+        fetchAllRows(
+            "Picks",
+            '"player-name",game_id,"team-picked",confidence,week',
+            ["week","game_id","player-name"]
+        )
+    ]);
+
+    return {
+        games,
+        picks:deduplicatePicks(picks,games)
+    };
 }
-function loadWeeklyWinners(weekly){
-  const container=document.getElementById("weeklyWinners");let rows="";
-  for(let week=1;week<=18;week++){
-    if(!weekly[week])continue;
-    const players=Object.keys(weekly[week]);if(!players.length)continue;
-    const highest=Math.max(...players.map(p=>weekly[week][p].points));
-    const winners=players.filter(p=>weekly[week][p].points===highest);
-    rows+=`<tr><td>Week ${week}</td><td class="winner">${winners.map(escapeHTML).join(", ")}</td><td>${highest}</td></tr>`;
-  }
-  if(!rows){container.innerHTML="<p>No weekly winners yet.</p>";return;}
-  container.innerHTML=`<table><thead><tr><th>Week</th><th>Winner</th><th>Confidence Points</th></tr></thead><tbody>${rows}</tbody></table>`;
+
+/* HELPERS */
+
+function normalizeTeam(team) {
+    return team
+        ? String(team).trim().toLowerCase().replace(/\s+/g," ")
+        : "";
 }
-function loadWinsByWeek(games,weekly){
-  const container=document.getElementById("winsByWeek");
-  const completedWeeks=[];
-  for(let week=1;week<=18;week++)if(games.some(g=>Number(g.week)===week&&isGameCompleted(g)))completedWeeks.push(week);
-  if(!completedWeeks.length){container.innerHTML="<p>No completed games yet.</p>";return;}
-  const playerNames=new Set();for(const week in weekly)for(const p in weekly[week])playerNames.add(p);
-  const names=[...playerNames];
-  names.sort((a,b)=>completedWeeks.reduce((s,w)=>s+(weekly[w]?.[a]?.wins||0),0)-completedWeeks.reduce((s,w)=>s+(weekly[w]?.[b]?.wins||0),0));
-  names.reverse();
-  let html='<div style="overflow-x:auto;width:100%;"><table><thead><tr><th>Player</th>';
-  completedWeeks.forEach(w=>html+=`<th>Wk ${w}</th>`);html+="<th>Total</th></tr></thead><tbody>";
-  names.forEach(p=>{let total=0;html+=`<tr><td><strong>${escapeHTML(p)}</strong></td>`;completedWeeks.forEach(w=>{const wins=weekly[w]?.[p]?.wins||0;total+=wins;html+=`<td>${wins}</td>`;});html+=`<td class="total">${total}</td></tr>`;});
-  container.innerHTML=html+"</tbody></table></div>";
+
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g,c=>({
+        "&":"&amp;",
+        "<":"&lt;",
+        ">":"&gt;",
+        '"':"&quot;",
+        "'":"&#039;"
+    }[c]));
 }
-let isLoading=false;
-async function loadLeaderboard(){
-  if(isLoading)return;isLoading=true;
-  try{
-    const {games,picks}=await loadAllData();console.log("Total games:",games.length,"Total picks after deduplication:",picks.length);
-    const weekly=calculateStats(games,picks);
-    loadWeeklyWinners(weekly);loadWinsByWeek(games,weekly);loadSeasonLeaderboard(weekly);
-  }catch(error){
-    console.error("Leaderboard loading error:",error);
-    document.getElementById("weeklyWinners").innerHTML="<p class='error'>Unable to load weekly winners.</p>";
-    document.getElementById("winsByWeek").innerHTML="<p class='error'>Unable to load wins by week.</p>";
-    document.getElementById("seasonLeaderboard").innerHTML="<p class='error'>Unable to load season standings.</p>";
-  }finally{isLoading=false;}
+
+function isGameCompleted(game) {
+    if (!game) return false;
+
+    const home = game.home_score;
+    const away = game.away_score;
+
+    if (home === null || home === undefined || String(home).trim() === "") return false;
+    if (away === null || away === undefined || String(away).trim() === "") return false;
+
+    return Number.isFinite(Number(home)) && Number.isFinite(Number(away));
 }
-loadLeaderboard();setInterval(loadLeaderboard,60000);
+
+function getTeamSpread(spread,team) {
+    if (!spread || !team) return null;
+
+    for (const part of String(spread).split("/")) {
+        const match = part.trim().match(/([+-]\d+(?:\.\d+)?)\s*$/);
+        if (!match) continue;
+
+        const number = Number(match[1]);
+        const teamName = part.replace(/([+-]\d+(?:\.\d+)?)\s*$/,"").trim();
+
+        if (normalizeTeam(teamName) === normalizeTeam(team)) {
+            return number;
+        }
+    }
+
+    return null;
+}
+
+function createGameMap(games) {
+    const map = {};
+    games.forEach(game => map[String(game.id)] = game);
+    return map;
+}
+
+/* ONE CONFIDENCE SLOT PER PLAYER PER WEEK */
+
+function deduplicatePicks(picks,games) {
+    const gameMap = createGameMap(games);
+    const seen = new Set();
+    const unique = [];
+    let duplicates = 0;
+
+    for (const pick of picks) {
+        const game = gameMap[String(pick.game_id)];
+        const week = game ? game.week : pick.week;
+        const player = pick["player-name"];
+        const confidence = pick.confidence;
+
+        if (!player || confidence === null || confidence === undefined) {
+            unique.push(pick);
+            continue;
+        }
+
+        const key = [
+            String(player).trim().toLowerCase(),
+            String(week),
+            String(confidence)
+        ].join("|");
+
+        if (seen.has(key)) {
+            duplicates++;
+            continue;
+        }
+
+        seen.add(key);
+        unique.push(pick);
+    }
+
+    if (duplicates) {
+        console.warn("Duplicate confidence slots ignored:",duplicates);
+    }
+
+    return unique;
+}
+
+/* SHARED SCORING RULE */
+
+function pickIsWin(pick,game) {
+    if (!pick || !game || !isGameCompleted(game)) return false;
+
+    const pickedTeam = pick["team-picked"];
+    const spread = getTeamSpread(game.spread,pickedTeam);
+
+    if (spread === null) {
+        console.warn("Could not determine spread:",pickedTeam,game.spread);
+        return false;
+    }
+
+    const homeScore = Number(game.home_score);
+    const awayScore = Number(game.away_score);
+
+    const picked = normalizeTeam(pickedTeam);
+    const team1 = normalizeTeam(game.team1);
+    const team2 = normalizeTeam(game.team2);
+    const homeTeam = normalizeTeam(game.home_team);
+
+    if (!homeTeam || (picked !== team1 && picked !== team2)) {
+        console.warn("Team mismatch:",pickedTeam,game);
+        return false;
+    }
+
+    const pickedScore = picked === homeTeam ? homeScore : awayScore;
+    const opponentScore = picked === homeTeam ? awayScore : homeScore;
+
+    const atsResult = (pickedScore - opponentScore) + spread;
+
+    if (atsResult > 0) return true;
+    if (atsResult < 0) return false;
+
+    // Exact ATS tie: favorite only.
+    return spread < 0;
+}
+
+/* CALCULATE WEEKLY RESULTS ONCE */
+
+function calculateStats(games,picks) {
+    const gameMap = createGameMap(games);
+    const weekly = {};
+
+    picks.forEach(pick => {
+        const player = pick["player-name"];
+        const game = gameMap[String(pick.game_id)];
+
+        if (!player || !game || !isGameCompleted(game)) return;
+
+        const week = Number(game.week);
+
+        if (!weekly[week]) weekly[week] = {};
+
+        if (!weekly[week][player]) {
+            weekly[week][player] = {
+                wins:0,
+                points:0
+            };
+        }
+
+        if (pickIsWin(pick,game)) {
+            weekly[week][player].wins++;
+            weekly[week][player].points += Number(pick.confidence) || 0;
+        }
+    });
+
+    return weekly;
+}
+
+/* SEASON STANDINGS */
+
+function loadSeasonLeaderboard(weekly) {
+    const container = document.getElementById("seasonLeaderboard");
+    const totals = {};
+
+    for (const week in weekly) {
+        for (const player in weekly[week]) {
+            if (!totals[player]) {
+                totals[player] = {wins:0,points:0};
+            }
+
+            totals[player].wins += weekly[week][player].wins;
+            totals[player].points += weekly[week][player].points;
+        }
+    }
+
+    const names = Object.keys(totals).sort((a,b) =>
+        totals[b].wins - totals[a].wins ||
+        totals[b].points - totals[a].points
+    );
+
+    if (!names.length) {
+        container.innerHTML = "<p>No player records found.</p>";
+        return;
+    }
+
+    let html = `
+    <table>
+    <thead>
+    <tr>
+    <th>Rank</th>
+    <th>Player</th>
+    <th>Total Wins</th>
+    <th>Confidence Points</th>
+    </tr>
+    </thead>
+    <tbody>`;
+
+    names.forEach((player,index) => {
+        html += `
+        <tr>
+        <td class="rank">${index+1}</td>
+        <td>${escapeHTML(player)}</td>
+        <td class="total">${totals[player].wins}</td>
+        <td>${totals[player].points}</td>
+        </tr>`;
+    });
+
+    container.innerHTML = html + "</tbody></table>";
+}
+
+/* WEEKLY WINNERS — TIES ARE SHARED */
+
+function loadWeeklyWinners(weekly) {
+    const container = document.getElementById("weeklyWinners");
+    let rows = "";
+
+    for (let week = 1; week <= 18; week++) {
+        if (!weekly[week]) continue;
+
+        const players = Object.keys(weekly[week]);
+        if (!players.length) continue;
+
+        const highest = Math.max(...players.map(
+            player => weekly[week][player].points
+        ));
+
+        const winners = players.filter(
+            player => weekly[week][player].points === highest
+        );
+
+        rows += `
+        <tr>
+        <td>Week ${week}</td>
+        <td class="winner">${winners.map(escapeHTML).join(", ")}</td>
+        <td>${highest}</td>
+        </tr>`;
+    }
+
+    if (!rows) {
+        container.innerHTML = "<p>No weekly winners yet.</p>";
+        return;
+    }
+
+    container.innerHTML = `
+    <table>
+    <thead>
+    <tr>
+    <th>Week</th>
+    <th>Winner</th>
+    <th>Confidence Points</th>
+    </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+    </table>`;
+}
+
+/* WINS BY WEEK */
+
+function loadWinsByWeek(games,weekly) {
+    const container = document.getElementById("winsByWeek");
+
+    const completedWeeks = [];
+
+    for (let week = 1; week <= 18; week++) {
+        if (games.some(game =>
+            Number(game.week) === week && isGameCompleted(game)
+        )) {
+            completedWeeks.push(week);
+        }
+    }
+
+    if (!completedWeeks.length) {
+        container.innerHTML = "<p>No completed games yet.</p>";
+        return;
+    }
+
+    const playerNames = new Set();
+
+    for (const week in weekly) {
+        for (const player in weekly[week]) {
+            playerNames.add(player);
+        }
+    }
+
+    const names = [...playerNames];
+
+    names.sort((a,b) => {
+        const aTotal = completedWeeks.reduce(
+            (sum,week) => sum + (weekly[week]?.[a]?.wins || 0),0
+        );
+
+        const bTotal = completedWeeks.reduce(
+            (sum,week) => sum + (weekly[week]?.[b]?.wins || 0),0
+        );
+
+        return bTotal - aTotal;
+    });
+
+    let html = `
+    <div style="overflow-x:auto;width:100%;">
+    <table>
+    <thead>
+    <tr>
+    <th>Player</th>`;
+
+    completedWeeks.forEach(week => {
+        html += `<th>Wk ${week}</th>`;
+    });
+
+    html += "<th>Total</th></tr></thead><tbody>";
+
+    names.forEach(player => {
+        let total = 0;
+
+        html += `<tr><td><strong>${escapeHTML(player)}</strong></td>`;
+
+        completedWeeks.forEach(week => {
+            const wins = weekly[week]?.[player]?.wins || 0;
+            total += wins;
+            html += `<td>${wins}</td>`;
+        });
+
+        html += `<td class="total">${total}</td></tr>`;
+    });
+
+    container.innerHTML = html + "</tbody></table></div>";
+}
+
+/* MAIN LOAD */
+
+let isLoading = false;
+
+async function loadLeaderboard() {
+    if (isLoading) return;
+
+    isLoading = true;
+
+    try {
+        const {games,picks} = await loadAllData();
+
+        console.log(
+            "Total games:",games.length,
+            "Total picks after deduplication:",picks.length
+        );
+
+        const weekly = calculateStats(games,picks);
+
+        loadWeeklyWinners(weekly);
+        loadWinsByWeek(games,weekly);
+        loadSeasonLeaderboard(weekly);
+
+    } catch (error) {
+        console.error("Leaderboard loading error:",error);
+
+        document.getElementById("weeklyWinners").innerHTML =
+            "<p class='error'>Unable to load weekly winners.</p>";
+
+        document.getElementById("winsByWeek").innerHTML =
+            "<p class='error'>Unable to load wins by week.</p>";
+
+        document.getElementById("seasonLeaderboard").innerHTML =
+            "<p class='error'>Unable to load season standings.</p>";
+
+    } finally {
+        isLoading = false;
+    }
+}
+
+loadLeaderboard();
+setInterval(loadLeaderboard,60000);
 </script>
 </body>
 </html>
