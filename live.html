@@ -140,6 +140,13 @@ th {
     background: #dbeafe;
 }
 
+.max-total {
+    font-size: 18px;
+    font-weight: bold;
+    background: #fef3c7;
+    color: #92400e;
+}
+
 .season-win {
     font-size: 18px;
     font-weight: bold;
@@ -258,6 +265,10 @@ th {
 
 <div class="card">
     <h2>Player Picks</h2>
+    <p class="small">
+        CURRENT = points already earned.
+        MAX = current points plus all remaining confidence points if every remaining pick wins.
+    </p>
     <div class="player-picks-wrapper">
         <div id="liveTable">Loading picks...</div>
     </div>
@@ -282,7 +293,7 @@ th {
 
 <script>
 const SUPABASE_URL = "https://bgkcnsnydchfghyhwurw.supabase.co";
-const SUPABASE_KEY = "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZLz";
+const SUPABASE_KEY = "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZL";
 
 const supabaseClient = supabase.createClient(
     SUPABASE_URL,
@@ -741,6 +752,7 @@ async function loadLivePicks() {
             weeklyData[player] = {
                 picks:{},
                 points:0,
+                remainingPoints:0,
                 wins:0
             };
         });
@@ -759,6 +771,7 @@ async function loadLivePicks() {
                 weeklyData[player] = {
                     picks:{},
                     points:0,
+                    remainingPoints:0,
                     wins:0
                 };
             }
@@ -776,11 +789,15 @@ async function loadLivePicks() {
                 ([confidence,pick]) => {
                     const result = weeklyResults[String(pick.gameId)];
 
-                    if (!result || !result.completed) return;
+                    if (!result) return;
 
-                    if (pickCovered(result.game,pick.team)) {
-                        weeklyData[player].points += Number(confidence);
-                        weeklyData[player].wins++;
+                    if (result.completed) {
+                        if (pickCovered(result.game,pick.team)) {
+                            weeklyData[player].points += Number(confidence);
+                            weeklyData[player].wins++;
+                        }
+                    } else {
+                        weeklyData[player].remainingPoints += Number(confidence);
                     }
                 }
             );
@@ -887,12 +904,16 @@ async function loadLivePicks() {
         players.forEach(player => {
             playerData[player] = {
                 picks:weeklyData[player].picks,
-                points:weeklyData[player].points
+                points:weeklyData[player].points,
+                remainingPoints:weeklyData[player].remainingPoints,
+                maxPoints:
+                    weeklyData[player].points +
+                    weeklyData[player].remainingPoints
             };
         });
 
         const displayPlayers = [...players].sort((a,b) =>
-            weeklyData[b].points - weeklyData[a].points
+            playerData[b].points - playerData[a].points
         );
 
         let html = `
@@ -940,14 +961,26 @@ async function loadLivePicks() {
             html += "</tr>";
         }
 
-        /* TOTAL ROW */
+        /* CURRENT POINTS ROW */
 
         html += `
         <tr>
-        <td class="confidence">TOTAL</td>`;
+        <td class="confidence">CURRENT</td>`;
 
         displayPlayers.forEach(player => {
             html += `<td class="total">${playerData[player].points}</td>`;
+        });
+
+        html += "</tr>";
+
+        /* MAXIMUM POSSIBLE POINTS ROW */
+
+        html += `
+        <tr>
+        <td class="confidence">MAX</td>`;
+
+        displayPlayers.forEach(player => {
+            html += `<td class="max-total">${playerData[player].maxPoints}</td>`;
         });
 
         html += "</tr></tbody></table>";
