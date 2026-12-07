@@ -266,7 +266,7 @@ th {
 <div class="card">
     <h2>Player Picks</h2>
     <p class="small">
-        CURRENT = points already earned.
+        CURRENT = confidence points already earned.
         MAX = current points plus all remaining confidence points if every remaining pick wins.
     </p>
     <div class="player-picks-wrapper">
@@ -293,7 +293,7 @@ th {
 
 <script>
 const SUPABASE_URL = "https://bgkcnsnydchfghyhwurw.supabase.co";
-const SUPABASE_KEY = "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZL";
+const SUPABASE_KEY = "sb_publishable_CzYkbEOaBmQbXroYYOXDbA_6NX6kZLz";
 
 const supabaseClient = supabase.createClient(
     SUPABASE_URL,
@@ -906,14 +906,12 @@ async function loadLivePicks() {
                 picks:weeklyData[player].picks,
                 points:weeklyData[player].points,
                 remainingPoints:weeklyData[player].remainingPoints,
-                maxPoints:
-                    weeklyData[player].points +
-                    weeklyData[player].remainingPoints
+                maxPoints:weeklyData[player].points + weeklyData[player].remainingPoints
             };
         });
 
         const displayPlayers = [...players].sort((a,b) =>
-            playerData[b].points - playerData[a].points
+            weeklyData[b].points - weeklyData[a].points
         );
 
         let html = `
