@@ -1,7 +1,5 @@
-
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -321,9 +319,9 @@ confidence points <strong>1–10</strong>.
 <span id="pointsUsed">0</span> / 10
 </div>
 
-<!-- DEADLINE -->
+<!-- PICK CLOSING MESSAGE -->
 <p id="deadlineMessage" class="deadline-open">
-⏰ Picks are open until Saturday at 11:59 PM.
+⏰ Each game closes at its scheduled kickoff.
 </p>
 
 <p id="status">Please verify your player first.</p>
@@ -356,34 +354,14 @@ SUPABASE_KEY
 let currentPlayerId = null;
 let currentPlayerName = null;
 let currentWeek = 1;
+let weeklyEntrySubmitted = false;
 
-// PICK DEADLINES
-function getPickDeadline(week) {
-const deadlines = {
-1: "2026-09-12T23:59:59-06:00",
-2: "2026-09-19T23:59:59-06:00",
-3: "2026-09-26T23:59:59-06:00",
-4: "2026-10-03T23:59:59-06:00",
-5: "2026-10-10T23:59:59-06:00",
-6: "2026-10-17T23:59:59-06:00",
-7: "2026-10-24T23:59:59-06:00",
-8: "2026-10-31T23:59:59-06:00",
-9: "2026-11-07T23:59:59-07:00",
-10: "2026-11-14T23:59:59-07:00",
-11: "2026-11-21T23:59:59-07:00",
-12: "2026-11-28T23:59:59-07:00",
-13: "2026-12-05T23:59:59-07:00",
-14: "2026-12-12T23:59:59-07:00",
-15: "2026-12-19T23:59:59-07:00",
-16: "2026-12-26T23:59:59-07:00",
-17: "2027-01-02T23:59:59-07:00",
-18: "2027-01-09T23:59:59-07:00"
-};
-return new Date(deadlines[week]);
-}
-
-function picksAreClosed(week) {
-return new Date() > getPickDeadline(week);
+// A GAME CLOSES AT ITS OWN SCHEDULED KICKOFF.
+// Games without a scheduled game_time remain open until a time is entered.
+function isGameStarted(gameTime) {
+if (!gameTime) return false;
+const kickoff = new Date(gameTime);
+return !Number.isNaN(kickoff.getTime()) && Date.now() >= kickoff.getTime();
 }
 
 // COMPLETED WEEK CHECK
@@ -459,20 +437,12 @@ select.value = "1";
 }
 }
 
-// DEADLINE MESSAGE
+// PICK CLOSING MESSAGE
 function updateDeadlineMessage() {
 const deadlineMessage = document.getElementById("deadlineMessage");
-
-if (picksAreClosed(currentWeek)) {
 deadlineMessage.innerText =
-"🔒 Picks for Week " + currentWeek + " are closed.";
-deadlineMessage.className = "deadline-closed";
-} else {
-deadlineMessage.innerText =
-"⏰ Picks for Week " + currentWeek +
-" are open until Saturday at 11:59 PM.";
+"⏰ Each game closes at its scheduled kickoff. Once you submit your 10 picks, your entire weekly entry is locked.";
 deadlineMessage.className = "deadline-open";
-}
 }
 
 // VERIFY PLAYER
@@ -598,6 +568,63 @@ return { team: team2, spread: team2Spread };
 return { team: null, spread: "" };
 }
 
+// LOCK EACH GAME AS SOON AS ITS KICKOFF TIME ARRIVES.
+function updateGameLocks() {
+let changedPicks = false;
+
+document.querySelectorAll(".game").forEach(gameCard => {
+const gameTime = gameCard.dataset.gameTime || "";
+if (!isGameStarted(gameTime)) return;
+
+// If the player has not submitted the weekly entry, remove an unfinished
+// selection when its game starts. A submitted entry is always preserved.
+if (gameCard.dataset.locked !== "true") {
+gameCard.dataset.locked = "true";
+
+if (!weeklyEntrySubmitted) {
+const pickSelect = gameCard.querySelector(".pick-team");
+const confidenceSelect = gameCard.querySelector(".confidence");
+
+if (pickSelect && pickSelect.value) {
+pickSelect.value = "";
+
+if (confidenceSelect) {
+confidenceSelect.value = "";
+}
+
+gameCard.querySelectorAll(".team-choice").forEach(button => {
+button.classList.remove("selected");
+});
+
+changedPicks = true;
+}
+}
+}
+
+gameCard.querySelectorAll(".team-choice").forEach(button => {
+button.disabled = true;
+});
+
+const confidenceSelect = gameCard.querySelector(".confidence");
+if (confidenceSelect) confidenceSelect.disabled = true;
+
+gameCard.style.opacity = "0.6";
+
+if (!gameCard.querySelector(".started")) {
+const startedMessage = document.createElement("div");
+startedMessage.className = "started";
+startedMessage.innerText =
+"🔒 Game has started — picks are closed for this game.";
+gameCard.appendChild(startedMessage);
+}
+});
+
+if (changedPicks) {
+updateSummary();
+updateConfidenceOptions();
+}
+}
+
 // LOAD GAMES AND RESTORE SAVED PICKS
 async function loadGames() {
 const status = document.getElementById("status");
@@ -671,6 +698,7 @@ gameList.appendChild(header);
 games.forEach(game => {
 const div = document.createElement("div");
 div.className = "game";
+div.dataset.gameTime = game.game_time || "";
 
 const homeTeam = game.home_team || game.team2;
 const awayTeam = game.team1 === homeTeam ? game.team2 : game.team1;
@@ -755,8 +783,13 @@ button.addEventListener("click", () => {
 if (button.disabled) return;
 
 const gameCard = button.closest(".game");
-const pickSelect = gameCard.querySelector(".pick-team");
 
+if (isGameStarted(gameCard.dataset.gameTime)) {
+updateGameLocks();
+return;
+}
+
+const pickSelect = gameCard.querySelector(".pick-team");
 pickSelect.value = button.dataset.team;
 
 gameCard.querySelectorAll(".team-choice").forEach(teamButton => {
@@ -771,6 +804,13 @@ updateSummary();
 // CONFIDENCE LISTENERS
 document.querySelectorAll(".confidence").forEach(select => {
 select.addEventListener("change", () => {
+const gameCard = select.closest(".game");
+
+if (isGameStarted(gameCard.dataset.gameTime)) {
+updateGameLocks();
+return;
+}
+
 updateSummary();
 updateConfidenceOptions();
 });
@@ -778,6 +818,7 @@ updateConfidenceOptions();
 
 // RESTORE SAVED PICKS
 const hasSavedPicks = savedPicks && savedPicks.length > 0;
+weeklyEntrySubmitted = hasSavedPicks;
 
 if (hasSavedPicks) {
 savedPicks.forEach(savedPick => {
@@ -813,31 +854,8 @@ button.dataset.team === pickSelect.value
 
 updateConfidenceOptions();
 
-// LOCK GAMES THAT HAVE STARTED
-games.forEach((game, index) => {
-if (!game.game_time) return;
-
-const gameStarted = new Date() >= new Date(game.game_time);
-if (!gameStarted) return;
-
-const gameCard = document.querySelectorAll(".game")[index];
-if (!gameCard) return;
-
-gameCard.querySelectorAll(".team-choice").forEach(button => {
-button.disabled = true;
-});
-
-gameCard.querySelector(".confidence").disabled = true;
-gameCard.style.opacity = "0.6";
-
-if (!gameCard.querySelector(".started")) {
-const startedMessage = document.createElement("div");
-startedMessage.className = "started";
-startedMessage.innerText =
-"🔒 Game has started — picks are closed for this game.";
-gameCard.appendChild(startedMessage);
-}
-});
+// LOCK ANY GAMES THAT HAVE ALREADY STARTED.
+updateGameLocks();
 
 // LOCK THE ENTIRE WEEK WHEN SAVED PICKS EXIST
 if (hasSavedPicks) {
@@ -860,9 +878,6 @@ message.innerText =
 "⚠️ Some picks are already saved for Week " + week +
 ". The week is locked to prevent duplicate submissions. Contact the pool administrator to review the incomplete submission.";
 }
-} else if (picksAreClosed(week)) {
-submitButton.disabled = true;
-submitButton.innerText = "Picks Closed 🔒";
 } else {
 submitButton.disabled = false;
 submitButton.innerText = "Submit Picks";
@@ -977,14 +992,25 @@ message.innerText = "Please verify your name and PIN first.";
 return;
 }
 
-if (picksAreClosed(currentWeek)) {
+if (!validatePicks()) return;
+
+// Recheck kickoff times at submission so a game cannot slip through
+// if it started while the player was making the entry.
+const selectedPickControls = document.querySelectorAll(".pick-team");
+
+for (const pickControl of selectedPickControls) {
+if (!pickControl.value) continue;
+
+const gameCard = pickControl.closest(".game");
+
+if (gameCard && isGameStarted(gameCard.dataset.gameTime)) {
+updateGameLocks();
 message.className = "error";
 message.innerText =
-"🔒 Picks for Week " + currentWeek + " are closed.";
+"One or more games you selected have already started. Please choose 10 games that have not started and assign confidence points 1–10.";
 return;
 }
-
-if (!validatePicks()) return;
+}
 
 // Prevent a second submission if any picks already exist.
 submitButton.disabled = true;
@@ -1064,7 +1090,8 @@ updateDeadlineMessage();
 
 setInterval(() => {
 updateWeekDropdown();
-}, 60000);
+updateGameLocks();
+}, 15000);
 </script>
 
 </body>
